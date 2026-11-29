@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Removedor de Marca d'Água</title>
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --line:#2a2f3a; --text:#e6e8ec; --muted:#8b93a3; --accent:#4f8cff; --danger:#ff5d5d; --ok:#3ecf8e; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:1100px; margin:0 auto; padding:24px 16px 60px; }
+  h1 { font-size:22px; margin:0 0 4px; }
+  p.sub { color:var(--muted); margin:0 0 20px; }
+  .panel { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  #drop { border:2px dashed var(--line); border-radius:12px; padding:40px; text-align:center; cursor:pointer; color:var(--muted); transition:.15s; }
+  #drop.over, #drop:hover { border-color:var(--accent); color:var(--text); }
+  .stage { position:relative; display:inline-block; max-width:100%; user-select:none; }
+  .stage img { display:block; max-width:100%; max-height:70vh; }
+  .stage canvas { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; }
+  .row { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:10px 0; }
+  input[type=range] { flex:1; min-width:200px; }
+  button, select, input[type=number] { background:#222733; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px 12px; font:inherit; }
+  input[type=number] { width:90px; padding:6px 8px; }
+  button { cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; font-weight:600; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  button.del { color:var(--danger); padding:4px 10px; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td, th { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; }
+  th { color:var(--muted); font-weight:500; }
+  .muted { color:var(--muted); font-size:13px; }
+  .bar { height:10px; background:#222733; border-radius:6px; overflow:hidden; flex:1; }
+  .bar > div { height:100%; width:0; background:var(--accent); transition:width .3s; }
+  video { max-width:100%; max-height:70vh; border-radius:8px; background:#000; }
+  .hidden { display:none !important; }
+  .sliders { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:12px 24px; }
+  .sliders label { display:grid; grid-template-columns:1fr 40px; }
+  .sliders label input { grid-column:1; min-width:0; }
+  .sliders small { grid-column:1 / -1; color:var(--muted); }
+  .sliders label { grid-auto-flow:row; }
+  #pv { max-width:100%; max-height:70vh; cursor:pointer; border-radius:8px; }
+  .err { color:var(--danger); }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button { border:0; border-radius:0; }
+  #player { display:block; max-width:100%; max-height:70vh; background:#000; border-radius:8px; cursor:pointer; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  .tabs { display:flex; gap:4px; margin:0 0 16px; border-bottom:1px solid var(--line); }
+  .tabs button { background:none; border:0; border-bottom:2px solid transparent; border-radius:0; padding:10px 16px; color:var(--muted); font-weight:600; }
+  .tabs button.on { color:var(--text); border-bottom-color:var(--accent); }
+  body.cut-only .wm-only, body:not(.cut-only) .cut-only-show { display:none !important; }
+  .crop-grid input[type=number] { width:80px; }
+  a.btn { display:inline-block; text-decoration:none; background:var(--ok); color:#06140d; padding:8px 14px; border-radius:8px; font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Removedor de Marca d'Água</h1>
+  <p class="sub">Roda 100% no seu computador.</p>
+  <nav class="tabs" id="tabs">
+    <button type="button" data-tab="wm" class="on">Remover marca d'água</button>
+    <button type="button" data-tab="cut">Só cortar</button>
+  </nav>
+
+  <div class="panel" id="step1">
+    <div id="drop">Arraste um vídeo aqui ou <b>clique para escolher</b></div>
+    <input type="file" id="file" accept="video/*" class="hidden">
+    <div class="row hidden" id="upRow"><div class="bar"><div id="upBar"></div></div><span id="upTxt" class="muted"></span></div>
+  </div>
+
+  <div class="panel hidden" id="step2">
+    <div class="muted" id="meta"></div>
+    <div class="row">
+      <span class="muted">Tempo</span>
+      <input type="range" id="seek" min="0" step="0.1" value="0">
+      <span id="seekTxt" class="muted">0.0s</span>
+    </div>
+    <div class="row">
+      <span class="muted">Corte</span>
+      <label>Entrada (s) <input type="number" id="trimStart" min="0" step="0.1"></label>
+      <button type="button" id="setStart">Marcar aqui</button>
+      <label>Saída (s) <input type="number" id="trimEnd" min="0" step="0.1"></label>
+      <button type="button" id="setEnd">Marcar aqui</button>
+      <button type="button" id="trimReset">Limpar</button>
+      <span class="muted" id="trimTxt"></span>
+    </div>
+    <div class="row wm-only">
+      <span class="muted">Desenhar no vídeo:</span>
+      <div class="seg" id="modeSeg">
+        <button type="button" data-mode="wm" class="on">Marca d'água</button>
+        <button type="button" data-mode="crop">Enquadramento</button>
+      </div>
+      <span class="muted" id="modeHint">arraste sobre a marca d'água</span>
+    </div>
+    <div class="stage" id="stage">
+      <img id="frame" alt="">
+      <canvas id="cv"></canvas>
+    </div>
+    <p class="muted wm-only">Clique e arraste sobre a marca d'água. Pode marcar várias áreas. Se a marca muda de lugar, use início/fim (segundos) em cada área.</p>
+
+    <div class="row wm-only">
+      <button type="button" id="undoBox" disabled>Desfazer último</button>
+      <button type="button" class="del" id="clearBoxes" disabled>Apagar todas as áreas</button>
+    </div>
+
+    <table id="boxes" class="wm-only"><thead><tr><th>#</th><th>x</th><th>y</th><th>largura</th><th>altura</th><th>início (s)</th><th>fim (s)</th><th></th></tr></thead><tbody></tbody></table>
+
+    <h3>Enquadramento (cortar as bordas)</h3>
+    <p class="muted"><span class="wm-only">Escolha <b>Enquadramento</b> acima do vídeo e puxe</span><span class="cut-only-show">Puxe</span> os cantos ou as bordas do quadro no vídeo para escolher a parte que fica (arraste por dentro para mover), ou digite quantos pixels cortar de cada lado.<span class="wm-only"> Se a marca está na borda, às vezes é só cortar e não precisa remover.</span></p>
+    <div class="row crop-grid">
+      <label>Formato
+        <select id="aspect">
+          <option value="">Livre</option>
+          <option value="9:16">9:16 (Reels/TikTok)</option>
+          <option value="16:9">16:9 (YouTube)</option>
+          <option value="1:1">1:1 (quadrado)</option>
+          <option value="4:5">4:5 (feed)</option>
+          <option value="original">Igual ao original</option>
+        </select>
+      </label>
+      <label>Esquerda <input type="number" id="cropL" min="0" step="2" value="0"></label>
+      <label>Direita <input type="number" id="cropR" min="0" step="2" value="0"></label>
+      <label>Cima <input type="number" id="cropT" min="0" step="2" value="0"></label>
+      <label>Baixo <input type="number" id="cropB" min="0" step="2" value="0"></label>
+      <button type="button" id="cropReset">Sem enquadramento</button>
+      <span class="muted" id="cropTxt"></span>
+    </div>
+
+    <h3>Pré-visualização do corte</h3>
+    <p class="muted">Toca só o trecho entre a entrada e a saída, já enquadrado.<span class="wm-only"> A remoção da marca não aparece aqui; use a prévia de frame abaixo.</span></p>
+    <canvas id="player"></canvas>
+    <div class="row">
+      <button type="button" id="play">▶ Tocar</button>
+      <button type="button" id="restart">⟲ Do início</button>
+      <input type="range" id="playPos" min="0" max="1" step="0.01" value="0">
+      <span class="muted" id="playTxt"></span>
+      <label><input type="checkbox" id="loop" checked> repetir</label>
+      <label><input type="checkbox" id="mute"> sem som</label>
+    </div>
+    <div class="err" id="playErr"></div>
+    <video id="src" class="hidden" playsinline preload="auto"></video>
+
+    <div class="wm-only">
+    <h3>Ajustes da remoção</h3>
+    <div class="row">
+      <label>Método
+        <select id="method">
+          <option value="lama">IA LaMa — melhor qualidade</option>
+          <option value="inpaint">Inpainting simples (OpenCV)</option>
+          <option value="delogo">Rápido — ffmpeg delogo</option>
+        </select>
+      </label>
+      <label class="inp">O que apagar
+        <select id="mask">
+          <option value="auto">Só o logo/texto (automático)</option>
+          <option value="rect" selected>Retângulo inteiro</option>
+        </select>
+      </label>
+      <label class="inp cvonly">Algoritmo
+        <select id="algo"><option value="telea">Telea</option><option value="ns">Navier-Stokes</option></select>
+      </label>
+      <button type="button" id="defaults">Restaurar padrão</button>
+    </div>
+    <div class="sliders">
+      <label class="inp auto">Sensibilidade <input type="range" id="sensitivity" min="1" max="100" value="50"><output></output><small>aumente se sobrar pedaço do logo; diminua se pegar o fundo</small></label>
+      <label>Expandir área (px) <input type="range" id="expand" min="-10" max="30" value="0"><output></output><small>aumente se sobrar contorno; diminua se borrar demais</small></label>
+      <label class="inp">Suavizar borda (px) <input type="range" id="feather" min="0" max="30" value="4"><output></output><small>disfarça a emenda com o fundo</small></label>
+      <label class="inp cvonly">Raio de preenchimento <input type="range" id="radius" min="1" max="30" value="4"><output></output><small>quanto do entorno é usado para preencher</small></label>
+      <label class="inp">Granulação <input type="range" id="grain" min="0" max="20" value="0"><output></output><small>adiciona textura para a área não ficar lisa</small></label>
+    </div>
+
+    <div class="row">
+      <button type="button" id="previewBtn">Ver prévia neste frame</button>
+      <label><input type="checkbox" id="showMask"> mostrar em vermelho o que será apagado</label>
+      <span class="muted" id="previewTxt"></span>
+    </div>
+    <div id="previewWrap" class="hidden">
+      <div class="row"><label><input type="checkbox" id="zoom" checked> ampliar a área marcada</label><span class="muted">segure o clique na imagem para ver o original</span></div>
+      <canvas id="pv"></canvas>
+    </div>
+    </div>
+
+    <div class="row hidden" id="exportRow" style="margin-top:16px">
+      <label>Exportar como
+        <select id="export">
+          <option value="keep">Original — mantém HDR/10 bits (HEVC)</option>
+          <option value="compat">Compatível — SDR 8 bits (H.264), toca em qualquer lugar</option>
+        </select>
+      </label>
+      <span class="muted" id="exportTxt"></span>
+    </div>
+    <div class="row" style="margin-top:16px">
+      <button class="primary" id="go">Gerar vídeo</button>
+    </div>
+    <div class="row hidden" id="procRow"><div class="bar"><div id="procBar"></div></div><span id="procTxt" class="muted"></span></div>
+    <div id="procErr" class="err"></div>
+  </div>
+
+  <div class="panel hidden" id="step3">
+    <video id="out" controls></video>
+    <div class="row"><a class="btn" id="dl" href="#">Baixar vídeo</a></div>
+  </div>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+let video = null, boxes = [], drag = null;
+const img = $('#frame'), cv = $('#cv'), ctx = cv.getContext('2d');
+
+// ---------- upload ----------
+const drop = $('#drop');
+drop.onclick = () => $('#file').click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) upload(e.dataTransfer.files[0]); };
+$('#file').onchange = e => e.target.files[0] && upload(e.target.files[0]);
+
+function upload(file) {
+  const fd = new FormData(); fd.append('video', file);
+  const xhr = new XMLHttpRequest();
+  $('#upRow').classList.remove('hidden');
+  xhr.upload.onprogress = e => { const p = e.loaded / e.total * 100; $('#upBar').style.width = p + '%'; $('#upTxt').textContent = p < 100 ? p.toFixed(0) + '%' : 'lendo vídeo…'; };
+  xhr.onload = () => {
+    if (xhr.status !== 200) { $('#upTxt').textContent = 'Erro: ' + xhr.responseText.replace(/<[^>]+>/g, ' ').trim().slice(0, 200); return; }
+    video = JSON.parse(xhr.responseText);
+    $('#upTxt').textContent = file.name;
+    boxes = []; renderBoxes();
+    $('#meta').textContent = `${video.width}×${video.height} · ${video.fps.toFixed(2)} fps · ${video.duration.toFixed(1)}s`
+      + (video.hdr ? ' · HDR — será exportado em HEVC 10 bits mantendo o HDR' : video.deep ? ' · 10 bits — será exportado em HEVC 10 bits' : '');
+    $('#seek').max = Math.max(0, video.duration - 0.1); $('#seek').value = 0;
+    loadFrame(0);
+    $('#seekTxt').textContent = '0.0s';
+    resetTrim();
+    $('#exportRow').classList.toggle('hidden', !video.deep);
+    syncExport();
+    crop = null; $('#aspect').value = ''; syncCrop();
+    loadPlayer(file);
+    $('#step2').classList.remove('hidden'); $('#step3').classList.add('hidden');
+  };
+  xhr.open('POST', '/upload'); xhr.send(fd);
+}
+
+// ---------- frame preview ----------
+let seekTimer;
+$('#seek').oninput = e => {
+  $('#seekTxt').textContent = (+e.target.value).toFixed(1) + 's';
+  clearTimeout(seekTimer); seekTimer = setTimeout(() => loadFrame(+e.target.value), 150);
+};
+function loadFrame(t) { img.src = `/frame/${video.id}?t=${t}&_=${Date.now()}`; }
+img.onload = () => { cv.width = img.naturalWidth; cv.height = img.naturalHeight; draw(); };
+
+// ---------- trim ----------
+function trimInfo() {
+  const s = +$('#trimStart').value || 0, e = $('#trimEnd').value === '' ? video.duration : +$('#trimEnd').value;
+  const len = Math.min(e, video.duration) - Math.max(s, 0);
+  $('#trimTxt').textContent = len >= 0.1 ? `trecho final: ${len.toFixed(1)}s` : 'a saída precisa ser depois da entrada';
+  $('#trimTxt').classList.toggle('err', len < 0.1);
+}
+function resetTrim() { $('#trimStart').value = ''; $('#trimEnd').value = ''; trimInfo(); }
+$('#trimStart').oninput = $('#trimEnd').oninput = trimInfo;
+$('#setStart').onclick = () => { $('#trimStart').value = (+$('#seek').value).toFixed(1); trimInfo(); };
+$('#setEnd').onclick = () => {
+  // no fim do controle, deixa vazio para não perder os últimos frames
+  $('#trimEnd').value = +$('#seek').value >= +$('#seek').max - 0.1 ? '' : (+$('#seek').value).toFixed(1);
+  trimInfo();
+};
+$('#trimReset').onclick = resetTrim;
+
+// ---------- modo de desenho e enquadramento ----------
+let mode = 'wm', crop = null, cropDrag = null;
+const HINTS = { wm: "arraste sobre a marca d'água", crop: 'puxe os cantos ou as bordas; arraste por dentro para mover' };
+document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  $('#modeHint').textContent = HINTS[m];
+  cv.style.cursor = 'crosshair'; draw();
+}
+const even = n => Math.round(n / 2) * 2;
+function ratio() {
+  const a = $('#aspect').value;
+  if (!a) return 0;
+  if (a === 'original') return cv.width / cv.height;
+  const [w, h] = a.split(':').map(Number); return w / h;
+}
+function clampCrop(c) {
+  // dimensões pares, dentro da imagem, mínimo 16px
+  const fe = n => Math.floor(n / 2) * 2, W = fe(cv.width), H = fe(cv.height);
+  const w = fe(Math.min(Math.max(c.w, 16), W)), h = fe(Math.min(Math.max(c.h, 16), H));
+  return { w, h, x: fe(Math.min(Math.max(c.x, 0), W - w)), y: fe(Math.min(Math.max(c.y, 0), H - h)) };
+}
+function fitRatio(c) {
+  // maior retângulo no formato escolhido, centrado no quadro atual
+  const r = ratio(); if (!r) return c;
+  const base = c || { x: 0, y: 0, w: cv.width, h: cv.height };
+  let w = base.w, h = w / r;
+  if (h > base.h) { h = base.h; w = h * r; }
+  return clampCrop({ x: base.x + (base.w - w) / 2, y: base.y + (base.h - h) / 2, w, h });
+}
+function syncCrop(fields = true) {
+  const full = !crop || (crop.x === 0 && crop.y === 0 && crop.w >= cv.width - 1 && crop.h >= cv.height - 1);
+  if (full) crop = null;
+  const c = crop || { x: 0, y: 0, w: cv.width, h: cv.height };
+  if (fields) {
+    $('#cropL').value = c.x; $('#cropT').value = c.y;
+    $('#cropR').value = Math.max(0, cv.width - c.x - c.w); $('#cropB').value = Math.max(0, cv.height - c.y - c.h);
+  }
+  $('#cropTxt').textContent = crop ? `vídeo final: ${crop.w}×${crop.h}` : `vídeo final: tamanho original (${cv.width}×${cv.height})`;
+  draw();
+}
+['cropL', 'cropR', 'cropT', 'cropB'].forEach(id => {
+  const el = $('#' + id);
+  el.oninput = () => {
+    const L = +$('#cropL').value || 0, R = +$('#cropR').value || 0, T = +$('#cropT').value || 0, B = +$('#cropB').value || 0;
+    crop = clampCrop({ x: L, y: T, w: cv.width - L - R, h: cv.height - T - B });
+    syncCrop(false);
+  };
+  el.onchange = () => syncCrop(); // ao sair do campo, mostra os valores ajustados
+});
+$('#aspect').onchange = () => { crop = ratio() ? fitRatio(crop) : crop; syncCrop(); };
+$('#cropReset').onclick = () => { crop = null; $('#aspect').value = ''; syncCrop(); };
+function inCrop(p) { return crop && p.x >= crop.x && p.x <= crop.x + crop.w && p.y >= crop.y && p.y <= crop.y + crop.h; }
+function cropFromDrag(d) {
+  let w = d.x1 - d.x0, h = d.y1 - d.y0;
+  const r = ratio();
+  if (r) { // mantém o formato, guiado pelo maior lado arrastado
+    if (Math.abs(w) / r > Math.abs(h)) h = Math.sign(h || 1) * Math.abs(w) / r; else w = Math.sign(w || 1) * Math.abs(h) * r;
+  }
+  let x = w < 0 ? d.x0 + w : d.x0, y = h < 0 ? d.y0 + h : d.y0;
+  w = Math.abs(w); h = Math.abs(h);
+  // se passou da borda, encolhe mantendo o formato e o ponto onde o arraste começou
+  const s = Math.min(1, x < 0 ? (w + x) / w : 1, x + w > cv.width ? (cv.width - x) / w : 1,
+                        y < 0 ? (h + y) / h : 1, y + h > cv.height ? (cv.height - y) / h : 1);
+  if (r && s < 1) { if (x < d.x0) x = d.x0 - w * s; if (y < d.y0) y = d.y0 - h * s; w *= s; h *= s; }
+  return clampCrop({ x, y, w, h });
+}
+
+// ---------- player do corte ----------
+const src = $('#src'), player = $('#player'), pctx = player.getContext('2d');
+let srcUrl = null;
+function loadPlayer(file) {
+  if (srcUrl) URL.revokeObjectURL(srcUrl);
+  srcUrl = URL.createObjectURL(file); // toca o arquivo local, sem passar pelo servidor
+  $('#playErr').textContent = '';
+  src.src = srcUrl;
+}
+src.onerror = () => { $('#playErr').textContent = 'O navegador não consegue tocar este formato (o corte continua funcionando).'; };
+function range() {
+  const dur = src.duration || 0;
+  const a = Math.max(0, Math.min(+$('#trimStart').value || 0, dur));
+  const b = $('#trimEnd').value === '' ? dur : Math.min(+$('#trimEnd').value, dur);
+  return b - a >= 0.1 ? [a, b] : [0, dur];
+}
+src.onloadedmetadata = () => { src.currentTime = range()[0]; };
+function playClip() {
+  const [a, b] = range();
+  if (src.currentTime < a - 0.05 || src.currentTime >= b - 0.05) src.currentTime = a;
+  src.play().catch(() => {});
+}
+const togglePlay = () => src.paused ? playClip() : src.pause();
+$('#play').onclick = player.onclick = togglePlay;
+$('#restart').onclick = () => { src.currentTime = range()[0]; };
+$('#mute').onchange = e => { src.muted = e.target.checked; };
+$('#playPos').oninput = e => { const [a, b] = range(); src.currentTime = a + (b - a) * +e.target.value; };
+src.onplay = src.onpause = () => { $('#play').textContent = src.paused ? '▶ Tocar' : '⏸ Pausar'; };
+function tick() {
+  requestAnimationFrame(tick);
+  if (!src.videoWidth || !cv.width) return;
+  const [a, b] = range();
+  if (!src.paused && (src.currentTime >= b || src.ended || src.currentTime < a - 0.3) || (src.ended && $('#loop').checked)) {
+    src.currentTime = a;
+    if ($('#loop').checked) src.play().catch(() => {}); else src.pause();
+  }
+  // o recorte é medido no frame do editor; converte para o tamanho do vídeo no navegador
+  const c = crop || { x: 0, y: 0, w: cv.width, h: cv.height };
+  const kx = src.videoWidth / cv.width, ky = src.videoHeight / cv.height;
+  if (player.width !== c.w || player.height !== c.h) { player.width = c.w; player.height = c.h; }
+  pctx.drawImage(src, c.x * kx, c.y * ky, c.w * kx, c.h * ky, 0, 0, c.w, c.h);
+  const t = Math.max(0, Math.min(src.currentTime - a, b - a));
+  if (document.activeElement !== $('#playPos')) $('#playPos').value = t / (b - a || 1);
+  $('#playTxt').textContent = `${t.toFixed(1)}s / ${(b - a).toFixed(1)}s`;
+}
+requestAnimationFrame(tick);
+
+// ---------- formato de exportação ----------
+function syncExport() {
+  const keep = $('#export').value === 'keep';
+  $('#exportTxt').textContent = keep
+    ? 'cores e brilho iguais ao original; ideal para iPhone, Mac e redes que aceitam HDR'
+    : 'converte para SDR: arquivo mais compatível (Windows, WhatsApp, editores antigos), sem o brilho extra do HDR';
+}
+$('#export').onchange = () => { syncExport(); try { localStorage.setItem('export', $('#export').value); } catch {} };
+try { const e = localStorage.getItem('export'); if (e) $('#export').value = e; } catch {}
+
+// ---------- abas ----------
+let tab = 'wm';
+function setTab(t) {
+  tab = t;
+  document.body.classList.toggle('cut-only', t === 'cut');
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  $('#go').textContent = t === 'cut' ? 'Cortar vídeo' : 'Gerar vídeo';
+  try { localStorage.setItem('tab', t); } catch {}
+  setMode(t === 'cut' ? 'crop' : 'wm'); // no corte, o vídeo já abre com as alças do enquadramento
+}
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => setTab(b.dataset.tab));
+
+// ---------- drawing ----------
+function toImg(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * cv.width, y: (e.clientY - r.top) / r.height * cv.height };
+}
+// botão ✕ no canto superior direito de cada área
+function closeBtn(b) {
+  const r = cv.getBoundingClientRect();
+  const size = 20 * cv.width / (r.width || cv.width); // 20px na tela
+  // fica fora do retângulo quando há espaço, para não atrapalhar áreas pequenas
+  return { x: Math.min(b.x + b.w, cv.width - size), y: Math.max(0, b.y - size), size };
+}
+function closeHit(p) {
+  for (let i = boxes.length - 1; i >= 0; i--) {
+    const c = closeBtn(boxes[i]);
+    if (p.x >= c.x && p.x <= c.x + c.size && p.y >= c.y && p.y <= c.y + c.size) return i;
+  }
+  return -1;
+}
+function removeBox(i) { boxes.splice(i, 1); renderBoxes(); draw(); }
+$('#undoBox').onclick = () => removeBox(boxes.length - 1);
+$('#clearBoxes').onclick = () => { boxes = []; renderBoxes(); draw(); };
+
+// quadro mostrado no modo enquadramento (o frame inteiro se ainda não houver recorte)
+const cropView = () => crop || { x: 0, y: 0, w: cv.width - cv.width % 2, h: cv.height - cv.height % 2 };
+const screenPx = n => n * cv.width / (cv.getBoundingClientRect().width || cv.width);
+const CURSORS = { nw: 'nwse-resize', se: 'nwse-resize', ne: 'nesw-resize', sw: 'nesw-resize', n: 'ns-resize', s: 'ns-resize', e: 'ew-resize', w: 'ew-resize', move: 'move' };
+function cropHit(p) {
+  const c = cropView(), t = screenPx(14);
+  const L = Math.abs(p.x - c.x) <= t, R = Math.abs(p.x - c.x - c.w) <= t;
+  const T = Math.abs(p.y - c.y) <= t, B = Math.abs(p.y - c.y - c.h) <= t;
+  const inX = p.x > c.x - t && p.x < c.x + c.w + t, inY = p.y > c.y - t && p.y < c.y + c.h + t;
+  const v = T && inX ? 'n' : B && inX ? 's' : '', h = L && inY ? 'w' : R && inY ? 'e' : '';
+  if (v || h) return v + h;
+  return p.x > c.x && p.x < c.x + c.w && p.y > c.y && p.y < c.y + c.h ? 'move' : null;
+}
+function resizeCrop(c, hd, dx, dy) {
+  const W = cv.width, H = cv.height, r = ratio(), MIN = 16;
+  if (!r) {
+    let l = c.x, rt = c.x + c.w, t = c.y, b = c.y + c.h;
+    if (hd.includes('w')) l = Math.min(Math.max(0, l + dx), rt - MIN);
+    if (hd.includes('e')) rt = Math.max(Math.min(W, rt + dx), l + MIN);
+    if (hd.includes('n')) t = Math.min(Math.max(0, t + dy), b - MIN);
+    if (hd.includes('s')) b = Math.max(Math.min(H, b + dy), t + MIN);
+    return clampCrop({ x: l, y: t, w: rt - l, h: b - t });
+  }
+  // com formato fixo: o canto/lado oposto fica parado e a proporção é mantida
+  let w, h, x, y;
+  if (hd.length === 2) {
+    const ax = hd.includes('w') ? c.x + c.w : c.x, ay = hd.includes('n') ? c.y + c.h : c.y;
+    w = c.w + (hd.includes('w') ? -dx : dx); h = c.h + (hd.includes('n') ? -dy : dy);
+    w = Math.max(w, h * r, MIN);
+    w = Math.min(w, hd.includes('w') ? ax : W - ax, (hd.includes('n') ? ay : H - ay) * r); h = w / r;
+    x = hd.includes('w') ? ax - w : ax; y = hd.includes('n') ? ay - h : ay;
+  } else if (hd === 'e' || hd === 'w') {
+    const ax = hd === 'w' ? c.x + c.w : c.x, cy = c.y + c.h / 2;
+    w = Math.max(MIN, c.w + (hd === 'w' ? -dx : dx));
+    w = Math.min(w, hd === 'w' ? ax : W - ax, 2 * Math.min(cy, H - cy) * r); h = w / r;
+    x = hd === 'w' ? ax - w : ax; y = cy - h / 2;
+  } else {
+    const ay = hd === 'n' ? c.y + c.h : c.y, cx = c.x + c.w / 2;
+    h = Math.max(MIN, c.h + (hd === 'n' ? -dy : dy));
+    h = Math.min(h, hd === 'n' ? ay : H - ay, 2 * Math.min(cx, W - cx) / r); w = h * r;
+    y = hd === 'n' ? ay - h : ay; x = cx - w / 2;
+  }
+  return clampCrop({ x, y, w, h });
+}
+cv.addEventListener('pointerdown', e => {
+  if (mode !== 'crop') return;
+  e.stopImmediatePropagation(); cv.setPointerCapture(e.pointerId);
+  const p = toImg(e), hd = cropHit(p);
+  cropDrag = hd ? { hd, px: p.x, py: p.y, start: { ...cropView() } } : { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+}, true);
+cv.addEventListener('pointermove', e => {
+  if (mode !== 'crop') return;
+  e.stopImmediatePropagation();
+  const p = toImg(e);
+  if (!cropDrag) { cv.style.cursor = CURSORS[cropHit(p)] || 'crosshair'; return; }
+  const dx = p.x - cropDrag.px, dy = p.y - cropDrag.py;
+  if (cropDrag.hd === 'move') crop = clampCrop({ ...cropDrag.start, x: cropDrag.start.x + dx, y: cropDrag.start.y + dy });
+  else if (cropDrag.hd) crop = resizeCrop(cropDrag.start, cropDrag.hd, dx, dy);
+  else { cropDrag.x1 = p.x; cropDrag.y1 = p.y; if (Math.abs(p.x - cropDrag.x0) > 8 && Math.abs(p.y - cropDrag.y0) > 8) crop = cropFromDrag(cropDrag); }
+  syncCrop();
+}, true);
+cv.addEventListener('pointerup', e => { if (mode !== 'crop') return; e.stopImmediatePropagation(); cropDrag = null; syncCrop(); }, true);
+
+cv.onpointerdown = e => { const hit = closeHit(toImg(e)); if (hit >= 0) { removeBox(hit); return; } cv.setPointerCapture(e.pointerId); const p = toImg(e); drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }; };
+cv.onpointermove = e => { const p = toImg(e); if (!drag) { cv.style.cursor = closeHit(p) >= 0 ? 'pointer' : 'crosshair'; return; } drag.x1 = p.x; drag.y1 = p.y; draw(); };
+cv.onpointerup = () => {
+  if (!drag) return;
+  const b = norm(drag); drag = null;
+  if (b.w > 3 && b.h > 3) { boxes.push({ ...b, start: '', end: '' }); renderBoxes(); }
+  draw();
+};
+function norm(d) {
+  const x = Math.max(0, Math.min(d.x0, d.x1)), y = Math.max(0, Math.min(d.y0, d.y1));
+  return { x: Math.round(x), y: Math.round(y),
+           w: Math.round(Math.min(cv.width, Math.max(d.x0, d.x1)) - x),
+           h: Math.round(Math.min(cv.height, Math.max(d.y0, d.y1)) - y) };
+}
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const lw = Math.max(2, cv.width / 400);
+  ctx.lineWidth = lw; ctx.font = `${Math.max(14, cv.width / 60)}px system-ui`;
+  const shown = tab === 'cut' ? [] : boxes;
+  shown.forEach((b, i) => {
+    ctx.fillStyle = 'rgba(255,93,93,.25)'; ctx.fillRect(b.x, b.y, b.w, b.h);
+    ctx.strokeStyle = '#ff5d5d'; ctx.strokeRect(b.x, b.y, b.w, b.h);
+    ctx.fillStyle = '#fff'; ctx.fillText(i + 1, b.x + 4, b.y + ctx.measureText('0').width * 2);
+  });
+  // desenhados por último, para ficarem sempre visíveis
+  shown.forEach(b => {
+    const c = closeBtn(b), m = c.size * .3;
+    ctx.fillStyle = '#ff5d5d'; ctx.fillRect(c.x, c.y, c.size, c.size);
+    ctx.strokeStyle = '#fff'; ctx.beginPath();
+    ctx.moveTo(c.x + m, c.y + m); ctx.lineTo(c.x + c.size - m, c.y + c.size - m);
+    ctx.moveTo(c.x + c.size - m, c.y + m); ctx.lineTo(c.x + m, c.y + c.size - m);
+    ctx.stroke();
+  });
+  if (crop || mode === 'crop') {
+    const c = cropView(), px = screenPx(1);
+    ctx.fillStyle = 'rgba(0,0,0,.6)';
+    ctx.fillRect(0, 0, cv.width, c.y);
+    ctx.fillRect(0, c.y + c.h, cv.width, cv.height - c.y - c.h);
+    ctx.fillRect(0, c.y, c.x, c.h);
+    ctx.fillRect(c.x + c.w, c.y, cv.width - c.x - c.w, c.h);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * px; ctx.strokeRect(c.x, c.y, c.w, c.h);
+    if (mode === 'crop') {
+      // grade de terços
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = px; ctx.beginPath();
+      for (const k of [1, 2]) {
+        ctx.moveTo(c.x + c.w * k / 3, c.y); ctx.lineTo(c.x + c.w * k / 3, c.y + c.h);
+        ctx.moveTo(c.x, c.y + c.h * k / 3); ctx.lineTo(c.x + c.w, c.y + c.h * k / 3);
+      }
+      ctx.stroke();
+      // cantos em L e alças no meio de cada lado
+      const L = Math.min(screenPx(22), c.w / 3, c.h / 3), T = 4 * px;
+      ctx.fillStyle = '#fff';
+      for (const [ax, sx] of [[c.x, 1], [c.x + c.w, -1]]) for (const [ay, sy] of [[c.y, 1], [c.y + c.h, -1]]) {
+        ctx.fillRect(sx > 0 ? ax : ax - L, sy > 0 ? ay : ay - T, L, T);
+        ctx.fillRect(sx > 0 ? ax : ax - T, sy > 0 ? ay : ay - L, T, L);
+      }
+      const M = Math.min(screenPx(18), c.w / 4, c.h / 4);
+      ctx.fillRect(c.x + c.w / 2 - M / 2, c.y, M, T); ctx.fillRect(c.x + c.w / 2 - M / 2, c.y + c.h - T, M, T);
+      ctx.fillRect(c.x, c.y + c.h / 2 - M / 2, T, M); ctx.fillRect(c.x + c.w - T, c.y + c.h / 2 - M / 2, T, M);
+    }
+    ctx.lineWidth = lw;
+    if (crop) {
+      const label = `${crop.w}×${crop.h}`, fs = screenPx(13);
+      ctx.font = `600 ${fs}px system-ui`;
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(c.x + 8 * px, c.y + c.h - fs * 1.9, tw + 12 * px, fs * 1.5);
+      ctx.fillStyle = '#fff'; ctx.fillText(label, c.x + 14 * px, c.y + c.h - fs * .8);
+    }
+  }
+  if (drag) { const b = norm(drag); ctx.setLineDash([lw * 3, lw * 2]); ctx.strokeStyle = '#4f8cff'; ctx.strokeRect(b.x, b.y, b.w, b.h); ctx.setLineDash([]); }
+}
+function renderBoxes() {
+  const tb = $('#boxes tbody'); tb.innerHTML = '';
+  boxes.forEach((b, i) => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${i + 1}</td>` +
+      ['x', 'y', 'w', 'h', 'start', 'end'].map(k => `<td><input type="number" data-k="${k}" value="${b[k]}" step="${k === 'start' || k === 'end' ? 0.1 : 1}" placeholder="${k === 'start' ? 'início' : k === 'end' ? 'fim' : ''}"></td>`).join('') +
+      `<td><button class="del">✕</button></td>`;
+    tr.querySelectorAll('input').forEach(inp => inp.oninput = () => {
+      const k = inp.dataset.k; b[k] = (k === 'start' || k === 'end') ? inp.value : +inp.value; draw();
+    });
+    tr.querySelector('.del').onclick = () => removeBox(i);
+    tb.appendChild(tr);
+  });
+  $('#boxes').classList.toggle('hidden', !boxes.length);
+  $('#undoBox').disabled = $('#clearBoxes').disabled = !boxes.length;
+  if (!boxes.length) $('#previewWrap').classList.add('hidden');
+  else if (typeof schedulePreview === 'function' && video) schedulePreview();
+}
+
+// ---------- ajustes e prévia ----------
+const KEYS = ['mask', 'algo', 'sensitivity', 'expand', 'feather', 'radius', 'grain'];
+const initial = Object.fromEntries(['method', ...KEYS].map(k => [k, $('#' + k).value]));
+const settings = () => Object.fromEntries(KEYS.map(k => [k, $('#' + k).value]));
+function syncControls() {
+  const method = $('#method').value, inp = method !== 'delogo';
+  document.querySelectorAll('.inp').forEach(el => el.classList.toggle('hidden', !inp || (el.classList.contains('cvonly') && method !== 'inpaint') || (el.classList.contains('auto') && $('#mask').value !== 'auto')));
+  document.querySelectorAll('.sliders input').forEach(el => el.nextElementSibling.value = el.value);
+}
+let pvTimer, pvSeq = 0, after = null, before = null;
+function schedulePreview() {
+  if ($('#previewWrap').classList.contains('hidden')) return;
+  clearTimeout(pvTimer); pvTimer = setTimeout(preview, 300);
+}
+const loadImg = src => new Promise((ok, fail) => { const i = new Image(); i.onload = () => ok(i); i.onerror = fail; i.src = src; });
+async function preview() {
+  if (!boxes.length) { $('#previewTxt').textContent = 'marque uma área primeiro'; return; }
+  const seq = ++pvSeq, t = +$('#seek').value;
+  $('#previewTxt').textContent = 'gerando…';
+  const r = await fetch('/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: video.id, t, boxes, method: $('#method').value, settings: settings(), showMask: $('#showMask').checked }) });
+  if (seq !== pvSeq) return;
+  if (!r.ok) { $('#previewTxt').textContent = 'erro na prévia: ' + (await r.text()).replace(/<[^>]+>/g, ' ').trim().slice(0, 200); return; }
+  after = await loadImg(URL.createObjectURL(await r.blob()));
+  before = await loadImg(`/frame/${video.id}?t=${t}&_=${Date.now()}`);
+  $('#previewWrap').classList.remove('hidden');
+  const active = boxes.some(b => (b.start === '' || t >= +b.start) && (b.end === '' || t <= +b.end));
+  $('#previewTxt').textContent = active ? '' : 'nenhuma área está ativa neste tempo';
+  drawPreview(after);
+}
+function drawPreview(image) {
+  if (!image) return;
+  const pv = $('#pv');
+  let x = 0, y = 0, w = image.naturalWidth, h = image.naturalHeight, scale = 1;
+  if ($('#zoom').checked && boxes.length) {
+    const m = 40;
+    const x0 = Math.max(0, Math.min(...boxes.map(b => b.x)) - m), y0 = Math.max(0, Math.min(...boxes.map(b => b.y)) - m);
+    w = Math.min(w, Math.max(...boxes.map(b => b.x + b.w)) + m) - x0;
+    h = Math.min(h, Math.max(...boxes.map(b => b.y + b.h)) + m) - y0;
+    x = x0; y = y0; scale = Math.max(1, Math.min(6, 900 / w));
+  }
+  pv.width = w * scale; pv.height = h * scale;
+  pv.getContext('2d').drawImage(image, x, y, w, h, 0, 0, pv.width, pv.height);
+}
+$('#previewBtn').onclick = () => { $('#previewWrap').classList.remove('hidden'); preview(); };
+$('#pv').onpointerdown = () => drawPreview(before);
+$('#pv').onpointerup = $('#pv').onpointerleave = () => drawPreview(after);
+$('#zoom').onchange = () => drawPreview(after);
+$('#showMask').onchange = () => { $('#previewWrap').classList.remove('hidden'); preview(); };
+['method', ...KEYS].forEach(k => $('#' + k).addEventListener('input', () => { syncControls(); schedulePreview(); }));
+$('#boxes').addEventListener('input', schedulePreview);
+$('#seek').addEventListener('input', schedulePreview);
+$('#defaults').onclick = () => { for (const k in initial) $('#' + k).value = initial[k]; syncControls(); schedulePreview(); };
+syncControls();
+try { if (localStorage.getItem('tab') === 'cut') setTab('cut'); } catch {}
+
+// ---------- process ----------
+$('#go').onclick = async () => {
+  $('#procErr').textContent = '';
+  const start = $('#trimStart').value, end = $('#trimEnd').value;
+  const cutOnly = tab === 'cut', sendBoxes = cutOnly ? [] : boxes;
+  if (cutOnly && !start && !end && !crop) { $('#procErr').textContent = 'Defina a entrada/saída ou puxe as bordas do enquadramento.'; return; }
+  if (!sendBoxes.length && !start && !end && !crop) { $('#procErr').textContent = 'Marque uma área sobre a marca d\'água, defina um corte ou um enquadramento.'; return; }
+  $('#go').disabled = true; $('#procRow').classList.remove('hidden'); $('#step3').classList.add('hidden');
+  $('#procBar').style.width = '0%'; $('#procTxt').textContent = 'iniciando…';
+  const r = await fetch('/process', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: video.id, boxes: sendBoxes, start, end, crop, export: $('#export').value, method: cutOnly ? 'delogo' : $('#method').value, settings: settings() }) });
+  if (!r.ok) { $('#procErr').textContent = 'Erro ao iniciar: ' + (await r.text()).replace(/<[^>]+>/g, ' ').trim(); $('#go').disabled = false; return; }
+  const { job } = await r.json();
+  const t0 = Date.now();
+  const poll = async () => {
+    const s = await (await fetch('/status/' + job)).json();
+    const p = s.progress || 0;
+    $('#procBar').style.width = p + '%';
+    const el = (Date.now() - t0) / 1000;
+    const eta = p > 1 ? ` · ~${Math.max(0, el / p * 100 - el).toFixed(0)}s restantes` : '';
+    $('#procTxt').textContent = `${p.toFixed(0)}%${eta}`;
+    if (s.state === 'done') {
+      $('#go').disabled = false; $('#procTxt').textContent = `concluído em ${el.toFixed(0)}s`;
+      $('#out').src = `/result/${job}?_=${Date.now()}`; $('#dl').href = `/result/${job}?download=1`;
+      $('#step3').classList.remove('hidden');
+    } else if (s.state === 'error') {
+      $('#go').disabled = false; $('#procErr').textContent = 'Erro: ' + s.error;
+    } else setTimeout(poll, 700);
+  };
+  poll();
+};
+</script>
+</body>
+</html>
